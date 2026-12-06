@@ -20,10 +20,13 @@ public record UpdateOptions(string ApiBase, string AllowedAssetPrefix)
     {
         string? over = Environment.GetEnvironmentVariable("ANTIGRAVITY_USAGE_TRACKER_UPDATE_API");
         if (!string.IsNullOrWhiteSpace(over)
-            && (over.StartsWith("http://127.0.0.1", StringComparison.Ordinal) || over.StartsWith("http://localhost", StringComparison.Ordinal)))
+            && Uri.TryCreate(over.Trim(), UriKind.Absolute, out var uri)
+            && uri.Scheme == Uri.UriSchemeHttp
+            && uri.IsLoopback)
         {
-            string origin = over.TrimEnd('/') + "/";
-            return new UpdateOptions(over.TrimEnd('/'), origin);
+            string baseUri = over.Trim().TrimEnd('/');
+            string origin = baseUri + "/";
+            return new UpdateOptions(baseUri, origin);
         }
         return new UpdateOptions(DefaultApiBase, DefaultAssetPrefix);
     }
@@ -143,7 +146,18 @@ public static class UpdateLogic
             Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
             using (var input = entry.Open())
             using (var output = File.Create(dest))
-                input.CopyTo(output);
+            {
+                var buffer = new byte[81920];
+                long entryBytes = 0;
+                int read;
+                while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    entryBytes += read;
+                    if (entryBytes > MaxExeBytes)
+                        throw new InvalidDataException($"Entry exceeds size limit: {entry.Name}");
+                    output.Write(buffer, 0, read);
+                }
+            }
 
             if (!relative.Contains(Path.DirectorySeparatorChar)
                 && entry.Name.Equals(ExeName, StringComparison.OrdinalIgnoreCase))
@@ -184,7 +198,10 @@ public static class UpdateLogic
 
         File.WriteAllText(scriptPath, script, Encoding.UTF8);
 
-        Process.Start(new ProcessStartInfo("powershell.exe")
+        string psExe = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.System),
+            @"WindowsPowerShell\v1.0\powershell.exe");
+        using var _ = Process.Start(new ProcessStartInfo(psExe)
         {
             Arguments = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\"",
             CreateNoWindow = true,

@@ -9,7 +9,7 @@ public sealed class TranscriptWatcher : IDisposable
     private readonly TimeSpan _debounce;
     private FileSystemWatcher? _fsw;
     private Timer? _timer;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public event Action? Changed;
 
@@ -30,22 +30,28 @@ public sealed class TranscriptWatcher : IDisposable
             var root = _root ?? TrackerPaths.BrainRoot;
             if (!Directory.Exists(root)) return false;
 
-            _timer = new Timer(_ => { if (!_disposed) Changed?.Invoke(); }, null, Timeout.Infinite, Timeout.Infinite);
-            _fsw = new FileSystemWatcher(root, "transcript.jsonl")
+            var timer = new Timer(_ => { if (!_disposed) Changed?.Invoke(); }, null, Timeout.Infinite, Timeout.Infinite);
+            var fsw = new FileSystemWatcher(root, "transcript.jsonl")
             {
                 IncludeSubdirectories = true,
                 NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName
             };
-            _fsw.Changed += OnFsEvent;
-            _fsw.Created += OnFsEvent;
-            _fsw.Deleted += OnFsEvent;
-            _fsw.Renamed += (_, _) => Kick();
-            _fsw.Error += (_, e) => ErrorLog.Write("TranscriptWatcher", e.GetException());
-            _fsw.EnableRaisingEvents = true;
+            fsw.Changed += OnFsEvent;
+            fsw.Created += OnFsEvent;
+            fsw.Deleted += OnFsEvent;
+            fsw.Renamed += (_, _) => Kick();
+            fsw.Error += (_, e) => ErrorLog.Write("TranscriptWatcher", e.GetException());
+            fsw.EnableRaisingEvents = true;
+            _timer = timer;
+            _fsw = fsw;
             return true;
         }
         catch (Exception ex)
         {
+            _fsw?.Dispose();
+            _fsw = null;
+            _timer?.Dispose();
+            _timer = null;
             ErrorLog.Write("TranscriptWatcher.Start", ex);
             return false;
         }

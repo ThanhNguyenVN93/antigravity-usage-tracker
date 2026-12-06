@@ -31,7 +31,12 @@ public sealed class DailyHistoryService
 
     public List<DailyHistoryEntry> MergeAndSave(IReadOnlyList<UsageRecord> records)
     {
-        var merged = Load().ToDictionary(e => e.Date);
+        var merged = new Dictionary<string, DailyHistoryEntry>(StringComparer.Ordinal);
+        foreach (var entry in Load())
+        {
+            if (entry?.Date != null && (!merged.TryGetValue(entry.Date, out var existing) || entry.Tokens > existing.Tokens))
+                merged[entry.Date] = entry;
+        }
         bool changed = false;
 
         var fresh = records.Where(r => !(r.IsError && r.TotalTokens == 0))

@@ -28,9 +28,10 @@ public sealed class AgyQuotaSnapshot
     public List<AgyQuotaItem> Items { get; set; } = new();
 
     private AgyQuotaItem? Find(string group, string limit) =>
-        Items.FirstOrDefault(i =>
-            i.Group.Contains(group, StringComparison.OrdinalIgnoreCase)
-            && i.LimitName.Contains(limit, StringComparison.OrdinalIgnoreCase));
+        Items?.FirstOrDefault(i =>
+            i is not null
+            && i.Group?.Contains(group, StringComparison.OrdinalIgnoreCase) == true
+            && i.LimitName?.Contains(limit, StringComparison.OrdinalIgnoreCase) == true);
 
     [JsonIgnore] public AgyQuotaItem? Gemini5h => Find("Gemini Models", "Five Hour");
     [JsonIgnore] public AgyQuotaItem? GeminiWeekly => Find("Gemini Models", "Weekly");

@@ -33,6 +33,10 @@ public static class CompactService
         if (string.IsNullOrWhiteSpace(sessionId)) return new CompactResult(false, "compact.noSession");
         try
         {
+            string cleanId = sessionId.Trim();
+            if (cleanId.Length == 0 || cleanId.Any(c => !(char.IsAsciiLetterOrDigit(c) || c == '-' || c == '_')))
+                return new CompactResult(false, "compact.noSession");
+
             string? agy = AgyQuotaService.FindAgyExe();
             if (agy == null) return new CompactResult(false, "compact.noAgy");
 
@@ -46,7 +50,7 @@ public static class CompactService
                 RedirectStandardError = true,
             };
             psi.ArgumentList.Add("--conversation");
-            psi.ArgumentList.Add(sessionId.Trim());
+            psi.ArgumentList.Add(cleanId);
             psi.ArgumentList.Add("-p");
             psi.ArgumentList.Add("/compact");
             psi.ArgumentList.Add("--print-timeout");

@@ -41,11 +41,17 @@ public sealed class GlobalHotkeyService : IDisposable
             uint mods = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
             _toggleOk = RegisterHotKey(_source.Handle, ToggleHudId, mods, 0x41);
             _statsOk = RegisterHotKey(_source.Handle, ShowStatsId, mods, 0x53);
-            return _toggleOk || _statsOk;
+            if (!_toggleOk && !_statsOk)
+            {
+                Stop();
+                return false;
+            }
+            return true;
         }
         catch (Exception ex)
         {
             ErrorLog.Write("GlobalHotkeyService.Start", ex);
+            Stop();
             return false;
         }
     }

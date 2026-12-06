@@ -55,7 +55,13 @@ public partial class MiniHudWindow : Window
         }
         var wa = ScreenPlacement.WorkAreaForCursor(this);
         bool claudeRunning = false;
-        try { claudeRunning = System.Diagnostics.Process.GetProcessesByName("ClaudeUsageTracker").Length > 0; } catch { }
+        try
+        {
+            var procs = System.Diagnostics.Process.GetProcessesByName("ClaudeUsageTracker");
+            claudeRunning = procs.Length > 0;
+            foreach (var p in procs) p.Dispose();
+        }
+        catch { }
         double rightOffset = claudeRunning ? 380 : 12;
         Left = Math.Max(wa.Left + 12, wa.Right - ActualWidth - rightOffset);
         Top = wa.Bottom - ActualHeight - 12;
