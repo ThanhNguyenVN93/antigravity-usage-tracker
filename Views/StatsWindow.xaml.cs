@@ -198,7 +198,7 @@ public partial class StatsWindow : Window
             if (!Directory.Exists(path)) return;
             var psi = new System.Diagnostics.ProcessStartInfo("explorer.exe") { UseShellExecute = true };
             psi.ArgumentList.Add(path);
-            System.Diagnostics.Process.Start(psi);
+            using var _ = System.Diagnostics.Process.Start(psi);
         }
         catch (Exception ex)
         {

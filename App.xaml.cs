@@ -47,6 +47,8 @@ public partial class App : System.Windows.Application
         _mutex = new Mutex(true, @"Local\AntigravityUsageTracker.SingleInstance", out bool created);
         if (!created)
         {
+            _mutex.Dispose();
+            _mutex = null;
             Shutdown();
             return;
         }
@@ -201,23 +203,34 @@ public partial class App : System.Windows.Application
         _hud.ShowActivated = true;
     }
 
+    private bool _refreshPending;
+
     private async Task RefreshAsync()
     {
-        if (_refreshing) return;
+        if (_refreshing)
+        {
+            _refreshPending = true;
+            return;
+        }
         _refreshing = true;
         try
         {
-            if (_watcher is { IsRunning: false }) _watcher.Start();
-            var cfg = _config;
-            var range = _statsRange;
-            var (summary, history) = await Task.Run(() =>
+            do
             {
-                var records = _scanner.Scan();
-                var sum = StatsService.Compute(records, DateTime.UtcNow, cfg.Budget5hTokens, cfg.Budget7dTokens, range);
-                return (sum, (IReadOnlyList<DailyHistoryEntry>)_historyService.MergeAndSave(records));
-            });
-            _history = history;
-            ApplySummary(summary);
+                _refreshPending = false;
+                if (_watcher is { IsRunning: false }) _watcher.Start();
+                var cfg = _config;
+                var range = _statsRange;
+                var (summary, history) = await Task.Run(() =>
+                {
+                    var records = _scanner.Scan();
+                    var sum = StatsService.Compute(records, DateTime.UtcNow, cfg.Budget5hTokens, cfg.Budget7dTokens, range);
+                    return (sum, (IReadOnlyList<DailyHistoryEntry>)_historyService.MergeAndSave(records));
+                });
+                _history = history;
+                ApplySummary(summary);
+            }
+            while (_refreshPending);
         }
         catch (Exception ex)
         {
@@ -541,7 +554,19 @@ public partial class App : System.Windows.Application
         RefreshAll();
     }
 
+    protected override void OnExit(ExitEventArgs e)
+    {
+        CleanupResources();
+        base.OnExit(e);
+    }
+
     private void ExitApp()
+    {
+        CleanupResources();
+        Shutdown();
+    }
+
+    private void CleanupResources()
     {
         _timer?.Stop();
         _quotaTimer?.Stop();
