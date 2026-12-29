@@ -21,9 +21,15 @@ jobs:
       - name: Extract version
         id: ver
         shell: pwsh
+        env:
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          $tag = "${{ github.ref_name }}"
+          $tag = $env:REF_NAME
           $ver = $tag.TrimStart('v')
+          if ($ver -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+            Write-Error "Invalid release tag format: $tag"
+            exit 1
+          }
           echo "tag=$tag" >> $env:GITHUB_OUTPUT
           echo "version=$ver" >> $env:GITHUB_OUTPUT
 
@@ -36,6 +42,9 @@ jobs:
         run: dotnet run --project SelfTest/SelfTest.csproj --configuration Release
 
       - name: Publish
+        shell: pwsh
+        env:
+          REL_VERSION: ${{ steps.ver.outputs.version }}
         run: |
           dotnet publish AntigravityUsageTracker.csproj `
             -c Release `
@@ -46,11 +55,13 @@ jobs:
             -p:EnableCompressionInSingleFile=true `
             -p:DebugType=none `
             -p:DebugSymbols=false `
-            -p:Version="${{ steps.ver.outputs.version }}" `
+            -p:Version="$env:REL_VERSION" `
             -o publish
 
       - name: Package zip
         shell: pwsh
+        env:
+          REL_VERSION: ${{ steps.ver.outputs.version }}
         run: |
           $dest = "publish\AntigravityUsageTracker.exe"
           if (-not (Test-Path $dest)) {
@@ -59,29 +70,54 @@ jobs:
           }
           Remove-Item "publish\*.pdb" -Force -ErrorAction SilentlyContinue
           Copy-Item $dest "AntigravityUsageTracker.exe" -Force
-          $zipName = "AntigravityUsageTracker-v${{ steps.ver.outputs.version }}-win-x64.zip"
+          $zipName = "AntigravityUsageTracker-v$env:REL_VERSION-win-x64.zip"
           Compress-Archive -Path "publish\*" -DestinationPath $zipName
           Write-Host "Exe: AntigravityUsageTracker.exe ($([Math]::Round((Get-Item 'AntigravityUsageTracker.exe').Length/1MB, 1)) MB)"
           Write-Host "Zip: $zipName ($([Math]::Round((Get-Item $zipName).Length/1MB, 1)) MB)"
 
+      - name: Build Setup Installer
+        shell: pwsh
+        env:
+          REL_VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          $iscc = @(
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+            "C:\Program Files\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            Write-Error "Inno Setup ISCC.exe not found"
+            exit 1
+          }
+          & $iscc "/DMyAppVersion=$env:REL_VERSION" "installer\AntigravityUsageTracker.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "publish\AntigravityUsageTracker-Setup-v$env:REL_VERSION.exe" "AntigravityUsageTracker-Setup-v$env:REL_VERSION.exe" -Force
+
       - name: Checksum
         shell: pwsh
+        env:
+          REL_VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          $zipName = "AntigravityUsageTracker-v${{ steps.ver.outputs.version }}-win-x64.zip"
+          $zipName = "AntigravityUsageTracker-v$env:REL_VERSION-win-x64.zip"
+          $setupName = "AntigravityUsageTracker-Setup-v$env:REL_VERSION.exe"
           $zipHash = (Get-FileHash $zipName -Algorithm SHA256).Hash.ToLower()
           $exeHash = (Get-FileHash "AntigravityUsageTracker.exe" -Algorithm SHA256).Hash.ToLower()
+          $setupHash = (Get-FileHash $setupName -Algorithm SHA256).Hash.ToLower()
           @(
             "$zipHash  $zipName"
             "$exeHash  AntigravityUsageTracker.exe"
+            "$setupHash  $setupName"
           ) | Out-File -Encoding ascii "SHA256SUMS.txt"
           Write-Host "SHA256 (zip): $zipHash"
           Write-Host "SHA256 (exe): $exeHash"
+          Write-Host "SHA256 (setup): $setupHash"
 
       - name: Build release notes
         id: notes
         shell: pwsh
+        env:
+          REL_TAG: ${{ steps.ver.outputs.tag }}
         run: |
-          $msg = git tag -l --format='%(contents)' "${{ steps.ver.outputs.tag }}"
+          $msg = git tag -l --format='%(contents)' "$env:REL_TAG"
           if (-not $msg) { $msg = git log -1 --pretty=format:%s }
           $msg | Out-File notes.txt -Encoding utf8
           echo "file=notes.txt" >> $env:GITHUB_OUTPUT
@@ -95,5 +131,6 @@ jobs:
           prerelease: ${{ contains(steps.ver.outputs.tag, '-') }}
           files: |
             AntigravityUsageTracker.exe
+            AntigravityUsageTracker-Setup-v${{ steps.ver.outputs.version }}.exe
             AntigravityUsageTracker-v${{ steps.ver.outputs.version }}-win-x64.zip
             SHA256SUMS.txt

@@ -49,11 +49,13 @@ public static class AgyQuotaService
             var path = Environment.GetEnvironmentVariable("PATH") ?? "";
             foreach (var dir in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
             {
+                var trimmed = dir.Trim().Trim('"');
+                if (trimmed.Length == 0 || !Path.IsPathRooted(trimmed)) continue;
                 foreach (var name in new[] { "agy.exe", "agy.cmd" })
                 {
                     try
                     {
-                        var p = Path.Combine(dir.Trim().Trim('"'), name);
+                        var p = Path.Combine(trimmed, name);
                         if (File.Exists(p)) return p;
                     }
                     catch { }

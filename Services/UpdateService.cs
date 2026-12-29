@@ -121,11 +121,12 @@ public static class UpdateLogic
     public static string ExtractExe(string zipPath, string destDir)
     {
         Directory.CreateDirectory(destDir);
-        string destFull = Path.GetFullPath(destDir);
+        string destFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destDir));
 
         using var zip = ZipFile.OpenRead(zipPath);
         bool exeFound = false;
-        long totalExtracted = 0;
+        long totalHeaderBytes = 0;
+        long totalActualBytes = 0;
 
         foreach (var entry in zip.Entries)
         {
@@ -139,8 +140,8 @@ public static class UpdateLogic
             if (entry.Length > MaxExeBytes)
                 throw new InvalidDataException($"Entry exceeds size limit: {entry.Name}");
 
-            totalExtracted += entry.Length;
-            if (totalExtracted > MaxZipBytes)
+            totalHeaderBytes += entry.Length;
+            if (totalHeaderBytes > MaxZipBytes)
                 throw new InvalidDataException("Extracted size exceeds limit");
 
             Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
@@ -155,6 +156,9 @@ public static class UpdateLogic
                     entryBytes += read;
                     if (entryBytes > MaxExeBytes)
                         throw new InvalidDataException($"Entry exceeds size limit: {entry.Name}");
+                    totalActualBytes += read;
+                    if (totalActualBytes > MaxZipBytes)
+                        throw new InvalidDataException("Extracted size exceeds limit");
                     output.Write(buffer, 0, read);
                 }
             }
@@ -201,12 +205,19 @@ public static class UpdateLogic
         string psExe = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.System),
             @"WindowsPowerShell\v1.0\powershell.exe");
-        using var _ = Process.Start(new ProcessStartInfo(psExe)
+        var psi = new ProcessStartInfo(psExe)
         {
-            Arguments = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\"",
             CreateNoWindow = true,
             UseShellExecute = false
-        });
+        };
+        psi.ArgumentList.Add("-NoProfile");
+        psi.ArgumentList.Add("-ExecutionPolicy");
+        psi.ArgumentList.Add("Bypass");
+        psi.ArgumentList.Add("-WindowStyle");
+        psi.ArgumentList.Add("Hidden");
+        psi.ArgumentList.Add("-File");
+        psi.ArgumentList.Add(scriptPath);
+        using var _ = Process.Start(psi);
     }
 }
 
@@ -267,6 +278,7 @@ public sealed class UpdateService : IDisposable
     {
         using var resp = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
         resp.EnsureSuccessStatusCode();
+        EnsureHttpsIfRequired(resp);
         if (resp.Content.Headers.ContentLength > maxBytes)
             throw new InvalidDataException("File exceeds size limit");
 
@@ -280,12 +292,20 @@ public sealed class UpdateService : IDisposable
     {
         using var resp = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
         resp.EnsureSuccessStatusCode();
+        EnsureHttpsIfRequired(resp);
         if (resp.Content.Headers.ContentLength > maxBytes)
             throw new InvalidDataException("File exceeds size limit");
 
         using var stream = await resp.Content.ReadAsStreamAsync(ct);
         using var fs = File.Create(path);
         await CopyLimitedAsync(stream, fs, maxBytes, ct);
+    }
+
+    private void EnsureHttpsIfRequired(HttpResponseMessage resp)
+    {
+        if (_options.AllowedAssetPrefix.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+            && resp.RequestMessage?.RequestUri?.Scheme != Uri.UriSchemeHttps)
+            throw new InvalidDataException("Insecure redirect blocked during update download");
     }
 
     public void Dispose() => _http.Dispose();

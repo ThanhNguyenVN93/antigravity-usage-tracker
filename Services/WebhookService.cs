@@ -6,7 +6,10 @@ namespace AntigravityUsageTracker.Services;
 
 public static class WebhookService
 {
-    private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromSeconds(5) };
+    private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false })
+    {
+        Timeout = TimeSpan.FromSeconds(5)
+    };
 
     public static async Task SendAsync(string url, string message)
     {
@@ -24,8 +27,18 @@ public static class WebhookService
         }
         catch (Exception ex)
         {
-            // Log only the exception type/message; the URL is a secret.
-            ErrorLog.Write("WebhookService.SendAsync", ex);
+            // Log only the exception type/message with the secret URL redacted.
+            string safeMsg = RedactUri(ex.Message, uri);
+            ErrorLog.Write("WebhookService.SendAsync", new InvalidOperationException($"{ex.GetType().Name}: {safeMsg}"));
         }
+    }
+
+    private static string RedactUri(string message, Uri uri)
+    {
+        if (string.IsNullOrEmpty(message)) return "";
+        string redacted = message.Replace(uri.AbsoluteUri, "[redacted-url]", StringComparison.OrdinalIgnoreCase);
+        if (!string.IsNullOrEmpty(uri.PathAndQuery) && uri.PathAndQuery != "/")
+            redacted = redacted.Replace(uri.PathAndQuery, "/[redacted]", StringComparison.OrdinalIgnoreCase);
+        return redacted;
     }
 }

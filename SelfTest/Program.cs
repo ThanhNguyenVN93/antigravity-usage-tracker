@@ -55,6 +55,7 @@ internal static class Program
             TestAgyQuota(dataDir);
             TestCompact(dataDir);
             TestUpdate(dataDir);
+            TestAutoStartFallback(dataDir);
             TestRealScan();
         }
         catch (Exception ex)
@@ -575,6 +576,23 @@ internal static class Program
         var vi = Lang.Strings(Lang.Vi);
         Check("update strings EN+VI", new[] { "tray.checkUpdate", "update.title", "update.available", "update.downloading", "update.upToDate", "update.failed" }
             .All(k => en.ContainsKey(k) && vi.ContainsKey(k)));
+    }
+
+    private static void TestAutoStartFallback(string dataDir)
+    {
+        Console.WriteLine("AutoStart fallback");
+        var startupDir = Path.Combine(dataDir, "startup-fallback");
+        var fakeExe = Path.Combine(dataDir, "AntigravityUsageTracker.exe");
+        File.WriteAllBytes(fakeExe, new byte[] { 0x4D, 0x5A });
+
+        bool okEnable = AutoStartService.SetEnabled(true, fakeExe, startupDir, useRegistry: false);
+        string lnk = AutoStartService.ShortcutPath(startupDir);
+        Check("fallback shortcut created", okEnable && File.Exists(lnk));
+        Check("IsEnabled detects shortcut", AutoStartService.IsEnabled(startupDir, checkRegistry: false));
+
+        bool okDisable = AutoStartService.SetEnabled(false, null, startupDir, useRegistry: false);
+        Check("fallback shortcut removed", okDisable && !File.Exists(lnk));
+        Check("IsEnabled false after remove", !AutoStartService.IsEnabled(startupDir, checkRegistry: false));
     }
 
     private static void TestRealScan()

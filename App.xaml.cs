@@ -60,6 +60,7 @@ public partial class App : System.Windows.Application
         };
 
         _config = ConfigService.Load();
+        if (_config.StartWithWindows) AutoStartService.SetEnabled(true);
         Lang.Set(_config.Language);
 
         _hud = new MiniHudWindow();
@@ -351,9 +352,11 @@ public partial class App : System.Windows.Application
             }
             IntPtr handle = bmp.GetHicon();
             var old = _iconHandle;
+            var oldIcon = _tray.Icon;
             _tray.Icon = System.Drawing.Icon.FromHandle(handle);
             _iconHandle = handle;
             _iconKey = key;
+            oldIcon?.Dispose();
             if (old != IntPtr.Zero) DestroyIcon(old);
         }
         catch (Exception ex)
@@ -584,6 +587,5 @@ public partial class App : System.Windows.Application
         try { _mutex?.ReleaseMutex(); } catch { }
         _mutex?.Dispose();
         _mutex = null;
-        Shutdown();
     }
 }

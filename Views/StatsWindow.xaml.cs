@@ -194,9 +194,15 @@ public partial class StatsWindow : Window
     {
         try
         {
-            string path = Path.Combine(TrackerPaths.BrainRoot, sessionId);
-            if (!Directory.Exists(path)) return;
-            var psi = new System.Diagnostics.ProcessStartInfo("explorer.exe") { UseShellExecute = true };
+            if (string.IsNullOrWhiteSpace(sessionId) || sessionId is "." or ".."
+                || sessionId.IndexOfAny(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }) >= 0)
+                return;
+
+            string? path = ResolveSessionDir(TrackerPaths.BrainRoot, sessionId)
+                ?? ResolveSessionDir(TrackerPaths.CliBrainRoot, sessionId);
+            if (path == null) return;
+
+            var psi = new System.Diagnostics.ProcessStartInfo("explorer.exe") { UseShellExecute = false };
             psi.ArgumentList.Add(path);
             using var _ = System.Diagnostics.Process.Start(psi);
         }
@@ -204,6 +210,15 @@ public partial class StatsWindow : Window
         {
             ErrorLog.Write("StatsWindow.OpenSession", ex);
         }
+    }
+
+    private static string? ResolveSessionDir(string root, string sessionId)
+    {
+        string rootFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        string candidate = Path.GetFullPath(Path.Combine(rootFull, sessionId));
+        if (!candidate.StartsWith(rootFull + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            return null;
+        return Directory.Exists(candidate) ? candidate : null;
     }
 
     private async void BtnCopy_Click(object sender, RoutedEventArgs e)
@@ -254,6 +269,9 @@ public partial class StatsWindow : Window
     private static string Csv(object? v)
     {
         string t = Convert.ToString(v, CultureInfo.InvariantCulture) ?? "";
+        if (t.Length > 0 && (t[0] is '=' or '+' or '@' or '\t' or '\r'
+            || (t[0] == '-' && !double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out _))))
+            t = "'" + t;
         return t.IndexOfAny(new[] { ',', '"', '\n', '\r' }) >= 0 ? "\"" + t.Replace("\"", "\"\"") + "\"" : t;
     }
 
