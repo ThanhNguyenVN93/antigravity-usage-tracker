@@ -572,6 +572,21 @@ internal static class Program
         string extracted = UpdateLogic.ExtractExe(goodZip, Path.Combine(dataDir, "out-good"));
         Check("ExtractExe valid MZ", File.Exists(extracted));
 
+        Check("IsDirectoryWritable true for temp", UpdateLogic.IsDirectoryWritable(dataDir));
+        Check("IsDirectoryWritable false for missing", !UpdateLogic.IsDirectoryWritable(Path.Combine(dataDir, "nonexistent-dir")));
+
+        string script = UpdateLogic.BuildApplyScript(
+            @"C:\temp\it's\staged",
+            @"C:\Program Files (x86)\AntigravityUsageTracker",
+            @"C:\Program Files (x86)\AntigravityUsageTracker\AntigravityUsageTracker.exe",
+            @"C:\temp\it's",
+            @"C:\Users\test\AppData\Roaming\AntigravityUsageTracker",
+            12345);
+        Check("BuildApplyScript stops on error", script.Contains("$ErrorActionPreference = 'Stop'"));
+        Check("BuildApplyScript escapes quotes", script.Contains(@"C:\temp\it''s\staged"));
+        Check("BuildApplyScript retries copy", script.Contains("for ($i = 0; $i -lt 5; $i++)"));
+        Check("BuildApplyScript logs to error.log", script.Contains("error.log") && script.Contains("ApplyStagedUpdate"));
+
         var en = Lang.Strings(Lang.En);
         var vi = Lang.Strings(Lang.Vi);
         Check("update strings EN+VI", new[] { "tray.checkUpdate", "update.title", "update.available", "update.downloading", "update.upToDate", "update.failed" }

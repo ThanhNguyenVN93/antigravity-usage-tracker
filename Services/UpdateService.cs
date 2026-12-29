@@ -182,42 +182,112 @@ public static class UpdateLogic
         try { File.Delete(currentPath + ".old"); } catch { }
     }
 
+    public static bool IsDirectoryWritable(string dir)
+    {
+        try
+        {
+            string probe = Path.Combine(dir, ".write-test-" + Guid.NewGuid().ToString("N"));
+            using (File.Create(probe)) { }
+            File.Delete(probe);
+            return true;
+        }
+        catch (UnauthorizedAccessException) { return false; }
+        catch (IOException) { return false; }
+        catch (System.Security.SecurityException) { return false; }
+    }
+
+    public static string BuildApplyScript(
+        string stagedDir,
+        string targetDir,
+        string currentExePath,
+        string tempRoot,
+        string logDir,
+        int pid)
+    {
+        static string Esc(string s) => s.Replace("'", "''");
+        return
+            $"$ErrorActionPreference = 'Stop'\r\n" +
+            $"try {{ Wait-Process -Id {pid} -Timeout 15 -ErrorAction SilentlyContinue }} catch {{}}\r\n" +
+            $"Start-Sleep -Milliseconds 300\r\n" +
+            $"$copied = $false\r\n" +
+            $"$lastErr = $null\r\n" +
+            $"for ($i = 0; $i -lt 5; $i++) {{\r\n" +
+            $"    try {{\r\n" +
+            $"        Copy-Item -Path '{Esc(stagedDir)}\\*' -Destination '{Esc(targetDir)}' -Recurse -Force\r\n" +
+            $"        $copied = $true\r\n" +
+            $"        break\r\n" +
+            $"    }} catch {{\r\n" +
+            $"        $lastErr = $_\r\n" +
+            $"        Start-Sleep -Milliseconds 500\r\n" +
+            $"    }}\r\n" +
+            $"}}\r\n" +
+            $"if (-not $copied) {{\r\n" +
+            $"    try {{\r\n" +
+            $"        $logDir = '{Esc(logDir)}'\r\n" +
+            $"        if (-not (Test-Path $logDir)) {{ New-Item -ItemType Directory -Path $logDir -Force | Out-Null }}\r\n" +
+            $"        $ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'\r\n" +
+            $"        Add-Content -Path (Join-Path $logDir 'error.log') -Value \"[$ts] ApplyStagedUpdate`r`n$lastErr`r`n\" -Encoding UTF8\r\n" +
+            $"    }} catch {{}}\r\n" +
+            $"}}\r\n" +
+            $"Start-Process -FilePath '{Esc(currentExePath)}'\r\n" +
+            $"Start-Sleep -Seconds 2\r\n" +
+            $"try {{ Remove-Item -Path '{Esc(tempRoot)}' -Recurse -Force -ErrorAction SilentlyContinue }} catch {{}}\r\n";
+    }
+
     public static void ApplyStagedUpdate(string stagedExePath, string currentExePath)
     {
         string stagedDir = Path.GetDirectoryName(stagedExePath)!;
         string targetDir = Path.GetDirectoryName(currentExePath)!;
         string tempRoot = Path.GetDirectoryName(stagedDir)!;
         string scriptPath = Path.Combine(tempRoot, "apply-update.ps1");
-        int pid = Environment.ProcessId;
 
-        string Esc(string s) => s.Replace("'", "''");
-        string script =
-            $"$ErrorActionPreference = 'SilentlyContinue'\r\n" +
-            $"Wait-Process -Id {pid} -Timeout 15\r\n" +
-            $"Start-Sleep -Milliseconds 300\r\n" +
-            $"Copy-Item -Path '{Esc(stagedDir)}\\*' -Destination '{Esc(targetDir)}' -Recurse -Force\r\n" +
-            $"Start-Process -FilePath '{Esc(currentExePath)}'\r\n" +
-            $"Start-Sleep -Seconds 2\r\n" +
-            $"Remove-Item -Path '{Esc(tempRoot)}' -Recurse -Force\r\n";
+        string script = BuildApplyScript(
+            stagedDir, targetDir, currentExePath, tempRoot, TrackerPaths.DataDir, Environment.ProcessId);
 
-        File.WriteAllText(scriptPath, script, Encoding.UTF8);
+        // Emit UTF-8 BOM so Windows PowerShell 5.1 decodes non-ASCII paths properly.
+        File.WriteAllText(scriptPath, script, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
 
         string psExe = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.System),
             @"WindowsPowerShell\v1.0\powershell.exe");
-        var psi = new ProcessStartInfo(psExe)
+
+        bool needsElevation = !IsDirectoryWritable(targetDir);
+        ProcessStartInfo psi;
+        if (needsElevation)
         {
-            CreateNoWindow = true,
-            UseShellExecute = false
-        };
-        psi.ArgumentList.Add("-NoProfile");
-        psi.ArgumentList.Add("-ExecutionPolicy");
-        psi.ArgumentList.Add("Bypass");
-        psi.ArgumentList.Add("-WindowStyle");
-        psi.ArgumentList.Add("Hidden");
-        psi.ArgumentList.Add("-File");
-        psi.ArgumentList.Add(scriptPath);
-        using var _ = Process.Start(psi);
+            psi = new ProcessStartInfo(psExe)
+            {
+                UseShellExecute = true,
+                Verb = "runas",
+                WindowStyle = ProcessWindowStyle.Hidden,
+                Arguments = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\""
+            };
+        }
+        else
+        {
+            psi = new ProcessStartInfo(psExe)
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false
+            };
+            psi.ArgumentList.Add("-NoProfile");
+            psi.ArgumentList.Add("-ExecutionPolicy");
+            psi.ArgumentList.Add("Bypass");
+            psi.ArgumentList.Add("-WindowStyle");
+            psi.ArgumentList.Add("Hidden");
+            psi.ArgumentList.Add("-File");
+            psi.ArgumentList.Add(scriptPath);
+        }
+
+        try
+        {
+            using var _ = Process.Start(psi);
+        }
+        catch
+        {
+            try { Directory.Delete(tempRoot, true); } catch { }
+            throw;
+        }
     }
 }
 

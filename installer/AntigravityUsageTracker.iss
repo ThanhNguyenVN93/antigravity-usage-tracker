@@ -1,6 +1,6 @@
 #define MyAppName "Antigravity Usage Tracker"
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.8"
+  #define MyAppVersion "0.1.9"
 #endif
 #define MyAppPublisher "ThanhNguyenVN93"
 #define MyAppURL "https://github.com/ThanhNguyenVN93/antigravity-usage-tracker"
